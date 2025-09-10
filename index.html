@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Multiplayer Pong</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0d1117;
+            color: #c9d1d9;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            padding: 20px;
+        }
+        .container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 20px;
+            width: 100%;
+            max-width: 800px;
+        }
+        canvas {
+            background-color: #000;
+            border: 2px solid #2f363d;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            border-radius: 12px;
+            touch-action: none; /* Disable default touch actions like pinch-to-zoom */
+        }
+        .game-info, .controls, .game-options {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 15px;
+            width: 100%;
+        }
+        .game-info, .controls {
+            background-color: #161b22;
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            border: 1px solid #2f363d;
+        }
+        .controls {
+            flex-direction: row;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+        .btn {
+            background-color: #238636;
+            color: white;
+            padding: 12px 24px;
+            border-radius: 8px;
+            cursor: pointer;
+            border: none;
+            font-weight: bold;
+            transition: all 0.2s;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+        }
+        .btn:hover {
+            background-color: #2ea043;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3);
+        }
+        .btn:disabled {
+            background-color: #2f363d;
+            color: #768390;
+            cursor: not-allowed;
+            transform: none;
+            box-shadow: none;
+        }
+        .input-group {
+            display: flex;
+            flex-direction: column;
+            width: 100%;
+            max-width: 400px;
+        }
+        .input-group label {
+            margin-bottom: 5px;
+            font-weight: bold;
+        }
+        .input-group input {
+            background-color: #0d1117;
+            border: 1px solid #2f363d;
+            padding: 8px;
+            border-radius: 6px;
+            color: #c9d1d9;
+        }
+        .text-message {
+            text-align: center;
+            font-size: 1.25rem;
+            font-weight: bold;
+            color: #58a6ff;
+            min-height: 30px;
+        }
+        .user-id-display {
+            font-size: 0.9rem;
+            color: #768390;
+            word-wrap: break-word;
+            text-align: center;
+            margin-top: 10px;
+        }
+        .copy-btn {
+            background-color: #21262d;
+            padding: 5px 10px;
+            font-size: 0.8rem;
+            border-radius: 5px;
+        }
+        /* Mobile styles */
+        @media (max-width: 600px) {
+            .container {
+                padding: 10px;
+            }
+            .controls {
+                flex-direction: column;
+            }
+            .game-info, .controls {
+                padding: 15px;
+            }
+            .btn {
+                width: 100%;
+            }
+            .text-message {
+                font-size: 1rem;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1 class="text-4xl font-bold mb-4">Multiplayer Pong</h1>
+        <div class="game-info">
+            <div class="text-message" id="message">Loading game...</div>
+            <div id="game-id-display" class="text-sm text-center text-gray-400 hidden">
+                Game ID: <span id="game-id"></span>
+                <button id="copy-game-id" class="copy-btn">Copy</button>
+            </div>
+            <div id="user-id-display" class="user-id-display">
+                Your Player ID: <span id="user-id-span"></span>
+                <button id="copy-user-id" class="copy-btn">Copy</button>
+            </div>
+        </div>
+        <div class="game-options">
+            <div class="input-group">
+                <label for="opponent-id">Connect to opponent's ID:</label>
+                <input type="text" id="opponent-id" placeholder="Enter opponent's ID">
+            </div>
+            <div class="controls">
+                <button id="find-game-btn" class="btn">Find Opponent</button>
+                <button id="play-bot-btn" class="btn">Play vs. Bot</button>
+            </div>
+        </div>
+        <canvas id="gameCanvas" width="800" height="500" class="hidden"></canvas>
+    </div>
+
+    <script type="module">
+        // Firebase imports
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, setDoc, onSnapshot, collection, query, where, addDoc, updateDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js';
+
+        // Log Firebase events to the console
+        setLogLevel('Debug');
+
+        // Global variables for Firebase access
+        let app;
+        let db;
+        let auth;
+        let userId;
+
+        // Global variables already provided by the environment
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        // Constants and game variables
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const messageEl = document.getElementById('message');
+        const findGameBtn = document.getElementById('find-game-btn');
+        const playBotBtn = document.getElementById('play-bot-btn');
+        const opponentIdInput = document.getElementById('opponent-id');
+        const userIdSpan = document.getElementById('user-id-span');
+        const gameIdSpan = document.getElementById('game-id');
+        const copyUserIdBtn = document.getElementById('copy-user-id');
+        const copyGameIdBtn = document.getElementById('copy-game-id');
+        const gameOptions = document.querySelector('.game-options');
+
+        const PADDLE_WIDTH = 10;
+        const PADDLE_HEIGHT = 100;
+        const BALL_RADIUS = 8;
+        const MAX_SCORE = 5;
+
+        // Game state variables
+        let gameId = null;
+        let playerNumber = 0; // 1 or 2
+        let isBotGame = false;
+        let gameDataRef = null;
+        let unsubscribe = null;
+        let gameLoop = null;
+        let ballSpeed = 3; // Increased ball speed
+
+        // Game state from Firestore
+        let game = {
+            state: 'waiting', // 'waiting', 'playing', 'finished'
+            paddles: [{ y: 200, score: 0 }, { y: 200, score: 0 }],
+            ball: { x: 400, y: 250, dx: 0, dy: 0 },
+            player1Id: null,
+            player2Id: null,
+            botMode: false,
+            lastUpdate: Date.now()
+        };
+
+        // --- Utility Functions ---
+
+        // Display a message to the user
+        function showMessage(text) {
+            messageEl.textContent = text;
+        }
+
+        // Copy text to clipboard
+        function copyToClipboard(text) {
+            const textarea = document.createElement('textarea');
+            textarea.value = text;
+            document.body.appendChild(textarea);
+            textarea.select();
+            document.execCommand('copy');
+            document.body.removeChild(textarea);
+            showMessage('Copied!');
+        }
+
+        // --- Game Drawing Functions ---
+
+        function drawRect(x, y, w, h, color) {
+            ctx.fillStyle = color;
+            ctx.fillRect(x, y, w, h);
+        }
+
+        function drawCircle(x, y, r, color) {
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.arc(x, y, r, 0, Math.PI * 2, false);
+            ctx.closePath();
+            ctx.fill();
+        }
+
+        function drawScore() {
+            ctx.fillStyle = "#c9d1d9";
+            ctx.font = "40px 'Inter', sans-serif";
+            ctx.fillText(game.paddles[0].score, canvas.width / 4, 50);
+            ctx.fillText(game.paddles[1].score, canvas.width * 3 / 4, 50);
+        }
+
+        function drawGame() {
+            // Clear the canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Draw paddles
+            drawRect(0, game.paddles[0].y, PADDLE_WIDTH, PADDLE_HEIGHT, '#58a6ff');
+            drawRect(canvas.width - PADDLE_WIDTH, game.paddles[1].y, PADDLE_WIDTH, PADDLE_HEIGHT, '#58a6ff');
+
+            // Draw ball
+            drawCircle(game.ball.x, game.ball.y, BALL_RADIUS, '#d2a8ff');
+
+            // Draw score
+            drawScore();
+        }
+
+        // --- Game Logic ---
+
+        function updateGameState() {
+            // The ball's physics and scoring logic should be calculated by the 'host' of the game.
+            // This is Player 1 in multiplayer, and the single player in bot mode.
+            if (playerNumber === 1 || isBotGame) {
+                // Update ball position
+                game.ball.x += game.ball.dx;
+                game.ball.y += game.ball.dy;
+
+                // Wall collision detection (top/bottom)
+                if (game.ball.y + game.ball.dy > canvas.height - BALL_RADIUS || game.ball.y + game.ball.dy < BALL_RADIUS) {
+                    game.ball.dy = -game.ball.dy;
+                }
+
+                // Paddle collision detection
+                // Player 1 paddle
+                if (game.ball.x - BALL_RADIUS < PADDLE_WIDTH) {
+                    if (game.ball.y > game.paddles[0].y && game.ball.y < game.paddles[0].y + PADDLE_HEIGHT) {
+                        game.ball.dx = -game.ball.dx;
+                    } else {
+                        // Player 1 misses
+                        game.paddles[1].score++;
+                        resetBall();
+                    }
+                }
+
+                // Player 2 paddle
+                if (game.ball.x + BALL_RADIUS > canvas.width - PADDLE_WIDTH) {
+                    if (game.ball.y > game.paddles[1].y && game.ball.y < game.paddles[1].y + PADDLE_HEIGHT) {
+                        game.ball.dx = -game.ball.dx;
+                    } else {
+                        // Player 2 misses
+                        game.paddles[0].score++;
+                        resetBall();
+                    }
+                }
+
+                // Check for win
+                if (game.paddles[0].score >= MAX_SCORE || game.paddles[1].score >= MAX_SCORE) {
+                    game.state = 'finished';
+                }
+
+                // Only update Firestore in multiplayer mode
+                if (!isBotGame) {
+                    updateDoc(gameDataRef, {
+                        ball: game.ball,
+                        paddles: game.paddles
+                    }).catch(err => console.error("Error updating game state:", err));
+                }
+            }
+
+            // Bot logic
+            if (isBotGame) {
+                // The bot's paddle movement is now slightly slower and only moves when the ball is on its side.
+                if (game.ball.x > canvas.width / 2) {
+                    let botPaddleCenter = game.paddles[1].y + PADDLE_HEIGHT / 2;
+                    let deltaY = game.ball.y - botPaddleCenter;
+                    game.paddles[1].y += deltaY * 0.05; // Reduced reaction speed
+                }
+                game.paddles[1].y = Math.max(0, Math.min(canvas.height - PADDLE_HEIGHT, game.paddles[1].y));
+            }
+        }
+
+        function resetBall() {
+            // Randomize starting direction
+            const directionX = Math.random() > 0.5 ? 1 : -1;
+            const directionY = Math.random() > 0.5 ? 1 : -1;
+
+            game.ball = {
+                x: canvas.width / 2,
+                y: canvas.height / 2,
+                dx: directionX * ballSpeed,
+                dy: directionY * ballSpeed
+            };
+        }
+
+        // Main animation loop
+        function gameLoopFn() {
+            updateGameState();
+            drawGame();
+            if (game.state === 'playing' || isBotGame) {
+                gameLoop = requestAnimationFrame(gameLoopFn);
+            } else if (game.state === 'finished') {
+                const winner = game.paddles[0].score >= MAX_SCORE ? (game.player1Id === userId ? 'You' : 'Opponent') : (game.player2Id === userId ? 'You' : 'Opponent');
+                showMessage(`${winner} won! Final score: ${game.paddles[0].score} - ${game.paddles[1].score}.`);
+                cancelAnimationFrame(gameLoop);
+            }
+        }
+
+        // --- Firebase Functions ---
+
+        async function createGame() {
+            try {
+                // Create a new document in the 'pong_games' collection
+                const newGameRef = doc(collection(db, `artifacts/${appId}/public/data/pong_games`));
+                gameId = newGameRef.id;
+                gameDataRef = newGameRef;
+                playerNumber = 1;
+                isBotGame = false;
+
+                // Initialize game data
+                const initialGameData = {
+                    state: 'waiting',
+                    paddles: [{ y: canvas.height / 2 - PADDLE_HEIGHT / 2, score: 0 }, { y: canvas.height / 2 - PADDLE_HEIGHT / 2, score: 0 }],
+                    ball: { x: canvas.width / 2, y: canvas.height / 2, dx: 0, dy: 0 },
+                    player1Id: userId,
+                    player2Id: null,
+                    botMode: false,
+                    lastUpdate: Date.now()
+                };
+                await setDoc(gameDataRef, initialGameData);
+
+                // Update UI
+                showMessage(`Game created! Share this ID with a friend:`);
+                gameIdSpan.textContent = gameId;
+                document.getElementById('game-id-display').classList.remove('hidden');
+                canvas.classList.remove('hidden');
+                gameOptions.classList.add('hidden');
+
+                listenForGameUpdates();
+
+            } catch (e) {
+                console.error("Error creating game:", e);
+                showMessage("Error creating game. Please try again.");
+            }
+        }
+
+        async function joinGame(opponentId) {
+            try {
+                // Find a game where player1Id matches the opponentId and the state is 'waiting'
+                const gamesRef = collection(db, `artifacts/${appId}/public/data/pong_games`);
+                const q = query(gamesRef, where("player1Id", "==", opponentId), where("state", "==", "waiting"));
+                const querySnapshot = await getDocs(q);
+
+                if (querySnapshot.docs.length > 0) {
+                    const gameDoc = querySnapshot.docs[0];
+                    gameId = gameDoc.id;
+                    gameDataRef = doc(db, `artifacts/${appId}/public/data/pong_games`, gameId);
+                    playerNumber = 2;
+                    isBotGame = false;
+
+                    // Update the game state to 'playing' and add player2Id
+                    await updateDoc(gameDataRef, {
+                        state: 'playing',
+                        player2Id: userId
+                    });
+
+                    // Update UI
+                    showMessage("Joined game! Get ready to play!");
+                    gameIdSpan.textContent = gameId;
+                    document.getElementById('game-id-display').classList.remove('hidden');
+                    gameOptions.classList.add('hidden');
+                    canvas.classList.remove('hidden');
+
+                    listenForGameUpdates();
+
+                } else {
+                    showMessage("Could not find an open game with that ID. Please try again or create your own.");
+                }
+
+            } catch (e) {
+                console.error("Error joining game:", e);
+                showMessage("Error joining game. Please try again.");
+            }
+        }
+
+        function listenForGameUpdates() {
+            if (unsubscribe) {
+                unsubscribe();
+            }
+
+            unsubscribe = onSnapshot(gameDataRef, (doc) => {
+                if (doc.exists()) {
+                    game = doc.data();
+                    if (game.state === 'playing' && game.player1Id && game.player2Id) {
+                        showMessage("Game is in progress! Good luck!");
+                        if (!gameLoop) {
+                           resetBall();
+                           gameLoop = requestAnimationFrame(gameLoopFn);
+                        }
+                    } else if (game.state === 'waiting') {
+                        showMessage("Waiting for an opponent...");
+                    } else if (game.state === 'finished') {
+                        const winner = game.paddles[0].score >= MAX_SCORE ? (game.player1Id === userId ? 'You' : 'Opponent') : (game.player2Id === userId ? 'You' : 'Opponent');
+                        showMessage(`${winner} won! Final score: ${game.paddles[0].score} - ${game.paddles[1].score}.`);
+                        if (gameLoop) {
+                           cancelAnimationFrame(gameLoop);
+                           gameLoop = null;
+                        }
+                    }
+                } else {
+                    showMessage("Game ended or was deleted.");
+                    if (gameLoop) {
+                        cancelAnimationFrame(gameLoop);
+                        gameLoop = null;
+                    }
+                    gameOptions.classList.remove('hidden');
+                    canvas.classList.add('hidden');
+                }
+            });
+        }
+
+        // --- Event Listeners ---
+
+        function handleMouseMove(event) {
+            // Only update if it's our paddle
+            const rect = canvas.getBoundingClientRect();
+            const y = event.clientY - rect.top - PADDLE_HEIGHT / 2;
+            const newY = Math.max(0, Math.min(canvas.height - PADDLE_HEIGHT, y));
+
+            if (isBotGame) {
+                game.paddles[0].y = newY;
+            } else if (playerNumber === 1) {
+                game.paddles[0].y = newY;
+                // Update Firestore
+                updateDoc(gameDataRef, { "paddles.0.y": newY }).catch(err => console.error("Error updating paddle 1:", err));
+            } else if (playerNumber === 2) {
+                game.paddles[1].y = newY;
+                // Update Firestore
+                updateDoc(gameDataRef, { "paddles.1.y": newY }).catch(err => console.error("Error updating paddle 2:", err));
+            }
+        }
+
+        // Initialize Firebase and Auth
+        async function initialize() {
+            try {
+                
+                app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+
+                // Authenticate the user
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+
+                userId = auth.currentUser.uid;
+                userIdSpan.textContent = userId;
+                showMessage("Ready to play!");
+                findGameBtn.disabled = false;
+                playBotBtn.disabled = false;
+            } catch (e) {
+                console.error("Firebase initialization failed:", e);
+                showMessage("Initialization failed. Please check the console.");
+            }
+        }
+
+        // Attach event listeners
+        window.addEventListener('load', () => {
+            initialize();
+            canvas.addEventListener('mousemove', handleMouseMove);
+            canvas.addEventListener('touchmove', (e) => {
+                e.preventDefault();
+                const touch = e.touches[0];
+                handleMouseMove(touch);
+            });
+        });
+
+        findGameBtn.addEventListener('click', () => {
+            if (opponentIdInput.value) {
+                joinGame(opponentIdInput.value.trim());
+            } else {
+                createGame();
+            }
+        });
+
+        playBotBtn.addEventListener('click', () => {
+            isBotGame = true;
+            playerNumber = 1; // You are always player 1 against the bot
+            game.state = 'playing';
+            canvas.classList.remove('hidden');
+            gameOptions.classList.add('hidden');
+            showMessage("Playing against the bot!");
+            resetBall();
+            if (!gameLoop) {
+                gameLoop = requestAnimationFrame(gameLoopFn);
+            }
+        });
+
+        copyUserIdBtn.addEventListener('click', () => {
+            copyToClipboard(userId);
+        });
+
+        copyGameIdBtn.addEventListener('click', () => {
+            if (gameId) {
+                copyToClipboard(gameId);
+            }
+        });
+
+    </script>
+</body>
+</html>
